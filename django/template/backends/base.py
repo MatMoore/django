@@ -82,3 +82,17 @@ class BaseEngine:
                 # The joined path was located outside of this template_dir
                 # (it might be inside another one, so this isn't fatal).
                 pass
+
+    def instrument_render(self):
+        """
+        Instrument calls to render a template, to provide a template_rendered signal.
+
+        This method is optional.
+        """
+
+    def deinstrument_render(self):
+        """
+        Remove instrumentation to template rendering calls set by `instrument_render`.
+
+        This method is optional.
+        """

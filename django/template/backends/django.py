@@ -1,11 +1,13 @@
 from collections import defaultdict
 from importlib import import_module
 from pkgutil import walk_packages
+from types import SimpleNamespace
 
 from django.apps import apps
 from django.conf import settings
 from django.core.checks import Error, Warning
-from django.template import TemplateDoesNotExist
+from django.template import PartialTemplate, TemplateDoesNotExist
+from django.template import Template as EngineTemplate
 from django.template.context import make_context
 from django.template.engine import Engine
 from django.template.library import InvalidTemplateLibrary
@@ -15,6 +17,7 @@ from .base import BaseEngine
 
 class DjangoTemplates(BaseEngine):
     app_dirname = "templates"
+    _original_render_funcs = None
 
     def __init__(self, params):
         params = params.copy()
@@ -88,6 +91,23 @@ class DjangoTemplates(BaseEngine):
         libraries = get_installed_libraries()
         libraries.update(custom_libraries)
         return libraries
+
+    def instrument_render(self):
+        if self._original_render_funcs is None:
+            self._original_render_funcs = SimpleNamespace()
+
+        self._original_render_funcs.template_render = EngineTemplate._render
+        self._original_render_funcs.partial_template_render = PartialTemplate._render
+        EngineTemplate._render = instrumented_test_render
+        PartialTemplate._render = instrumented_test_render
+
+    def deinstrument_render(self):
+        if not self._original_render_funcs:
+            return
+
+        EngineTemplate._render = self._original_render_funcs.template_render
+        PartialTemplate._render = self._original_render_funcs.partial_template_render
+        self._original_render_funcs = None
 
 
 class Template:
@@ -180,3 +200,14 @@ def get_package_libraries(pkg):
 
         if hasattr(module, "register"):
             yield entry[1]
+
+
+def instrumented_test_render(self, context):
+    """
+    An instrumented Template render method, providing a signal that can be
+    intercepted by the test Client.
+    """
+    from django.test.signals import template_rendered
+
+    template_rendered.send(sender=self, template=self, context=context)
+    return self.nodelist.render(context)

@@ -23,8 +23,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.signals import request_started, setting_changed
 from django.db import DEFAULT_DB_ALIAS, connections, reset_queries
 from django.db.models.options import Options
-from django.template import PartialTemplate, Template
-from django.test.signals import template_rendered
+from django.template import engines
 from django.urls import get_script_prefix, set_script_prefix
 from django.utils.translation import deactivate
 from django.utils.version import PYPY
@@ -104,15 +103,6 @@ class ContextList(list):
         return set(chain.from_iterable(d for subcontext in self for d in subcontext))
 
 
-def instrumented_test_render(self, context):
-    """
-    An instrumented Template render method, providing a signal that can be
-    intercepted by the test Client.
-    """
-    template_rendered.send(sender=self, template=self, context=context)
-    return self.nodelist.render(context)
-
-
 class _TestState:
     pass
 
@@ -154,10 +144,9 @@ def setup_test_environment(debug=None):
         saved_data.email_backend = settings.EMAIL_BACKEND
         settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 
-    saved_data.template_render = Template._render
-    saved_data.partial_template_render = PartialTemplate._render
-    Template._render = instrumented_test_render
-    PartialTemplate._render = instrumented_test_render
+    for engine in engines:
+        backend = engines[engine]
+        backend.instrument_render()
 
     mail.outbox = []
 
@@ -179,8 +168,10 @@ def teardown_test_environment():
         settings.MAILERS = saved_data.mailers
     if hasattr(saved_data, "email_backend"):
         settings.EMAIL_BACKEND = saved_data.email_backend
-    Template._render = saved_data.template_render
-    PartialTemplate._render = saved_data.partial_template_render
+
+    for engine in engines:
+        backend = engines[engine]
+        backend.deinstrument_render()
 
     del _TestState.saved_data
     del mail.outbox
